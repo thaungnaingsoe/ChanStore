@@ -83,3 +83,11 @@ export type ShopSettings = {
 }
 
 export type Language = 'en' | 'my'
+
+export type StaffRole = 'admin' | 'worker'
+
+export type StaffMember = {
+  id: string
+  email: string
+  role: StaffRole
+}

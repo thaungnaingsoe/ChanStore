@@ -17,9 +17,20 @@ npm run dev
 
 6. Open the local address shown in the terminal, usually `http://localhost:5173`
 
-## Admin login
+## Admin login and Worker login
 
-Use the Email/Password user you created in Firebase Authentication.
+There are two logins:
+
+- **Admin login** (`/admin/login`): Admin sees all shop data: dashboard, products, inventory, orders, shop sale, staff, and settings.
+- **Worker login** (`/worker/login`): Worker can sign in, but only sees work results. The admin dashboard, sales totals, and stock screens stay hidden.
+
+First-time setup:
+
+1. Publish the latest `firestore.rules`.
+2. Open **Admin login**, sign in with the admin Firebase user, and click **Make this account the Admin**.
+3. Create the worker user in Firebase Authentication and copy the User UID.
+4. In **Admin > Staff**, save that UID as Worker.
+5. Open **Worker login** and sign in with the worker email.
 
 ## What this shop can do
 
@@ -29,8 +40,11 @@ Use the Email/Password user you created in Firebase Authentication.
 - Show Viber payment instructions
 - Track an order with order code + phone
 - Switch English / Myanmar labels
-- Admin can add or hide products, receive or correct stock, view stock history, confirm payments, pack orders, record shop sales, and edit shop settings
+- Admin can add or hide products, receive or correct stock, view stock history, confirm payments, pack orders, record shop sales, manage staff roles, and edit shop settings
+- Worker can sign in and view paid or finished order results only
 
 Cart stays in this browser. Products, stock, orders, settings, and stock history are saved in Firestore.
 
 See `FIREBASE_NOTES.md` for the Firebase console steps, including where to paste `firestore.rules`.
+
+See `DEPLOY_GITHUB.md` for the GitHub commands to upload the code and run the shop online.

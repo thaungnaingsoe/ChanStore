@@ -4,7 +4,7 @@ import { useLanguage } from '../i18n/LanguageContext'
 import { useShop } from '../store/ShopContext'
 
 export function StoreLayout() {
-  const { cartCount, ready, shopError, settings } = useShop()
+  const { cartCount, ready, shopError, settings, isAdmin, isWorker } = useShop()
   const { language, setLanguage, t } = useLanguage()
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -43,9 +43,24 @@ export function StoreLayout() {
             <NavLink to="/cart" className="cart-pill" onClick={() => setMenuOpen(false)}>
               {t('cart')} ({cartCount})
             </NavLink>
-            <NavLink to="/admin" onClick={() => setMenuOpen(false)}>
-              {t('admin')}
-            </NavLink>
+            {isAdmin ? (
+              <NavLink to="/admin" onClick={() => setMenuOpen(false)}>
+                {t('admin')}
+              </NavLink>
+            ) : isWorker ? (
+              <NavLink to="/worker" onClick={() => setMenuOpen(false)}>
+                {t('workerDesk')}
+              </NavLink>
+            ) : (
+              <>
+                <NavLink to="/admin/login" onClick={() => setMenuOpen(false)}>
+                  {t('adminLogin')}
+                </NavLink>
+                <NavLink to="/worker/login" onClick={() => setMenuOpen(false)}>
+                  {t('workerLogin')}
+                </NavLink>
+              </>
+            )}
             <div className="lang-toggle" aria-label={t('language')}>
               <button
                 type="button"

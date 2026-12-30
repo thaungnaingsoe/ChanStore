@@ -3,6 +3,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -37,6 +38,8 @@ import type {
   OrderStatus,
   Product,
   ShopSettings,
+  StaffMember,
+  StaffRole,
   StockMovement,
   StockMovementType,
   Variant,
@@ -69,7 +72,14 @@ type ShopContextValue = {
   orders: Order[]
   movements: StockMovement[]
   settings: ShopSettings
+  staff: StaffMember[]
+  role: StaffRole | null
+  staffUid: string
+  staffEmail: string
+  canClaimAdmin: boolean
   isAdmin: boolean
+  isWorker: boolean
+  isStaff: boolean
   authReady: boolean
   ready: boolean
   shopError: string
@@ -81,6 +91,8 @@ type ShopContextValue = {
   getOrder: (orderId: string) => Promise<Order | null>
   loginAdmin: (email: string, password: string) => Promise<boolean>
   logoutAdmin: () => Promise<void>
+  claimAdminRole: () => Promise<string | null>
+  saveStaffMember: (uid: string, email: string, role: StaffRole) => Promise<string | null>
   recordShopSale: (
     productId: string,
     variantId: string,
@@ -234,36 +246,66 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const [orders, setOrders] = useState<Order[]>([])
   const [movements, setMovements] = useState<StockMovement[]>([])
   const [settings, setSettings] = useState<ShopSettings>(defaultSettings)
-  const [isAdmin, setIsAdmin] = useState(false)
+  const [staff, setStaff] = useState<StaffMember[]>([])
+  const [role, setRole] = useState<StaffRole | null>(null)
+  const [staffUid, setStaffUid] = useState('')
+  const [staffEmail, setStaffEmail] = useState('')
+  const [canClaimAdmin, setCanClaimAdmin] = useState(false)
   const [authReady, setAuthReady] = useState(false)
   const [ready, setReady] = useState(false)
   const [shopError, setShopError] = useState('')
+  const isAdmin = role === 'admin'
+  const isWorker = role === 'worker'
+  const isStaff = isAdmin || isWorker
+  const isAdminRef = useRef(false)
+  const seedingRef = useRef(false)
+
+  useEffect(() => {
+    isAdminRef.current = isAdmin
+  }, [isAdmin])
 
   useEffect(() => {
     return onAuthStateChanged(auth, (user) => {
-      setIsAdmin(Boolean(user))
-      setAuthReady(true)
+      setAuthReady(false)
+      void (async () => {
+        if (!user) {
+          setRole(null)
+          setStaffUid('')
+          setStaffEmail('')
+          setCanClaimAdmin(false)
+          setStaff([])
+          setAuthReady(true)
+          return
+        }
+
+        setStaffUid(user.uid)
+        setStaffEmail(user.email ?? '')
+        try {
+          const staffSnap = await getDoc(doc(db, 'staff', user.uid))
+          const staffRole = staffSnap.exists() ? staffSnap.data().role : null
+          setRole(staffRole === 'admin' || staffRole === 'worker' ? staffRole : null)
+
+          const bootstrapSnap = await getDoc(doc(db, 'settings', 'staffBootstrap'))
+          setCanClaimAdmin(!staffSnap.exists() && !bootstrapSnap.exists())
+        } catch {
+          setRole(null)
+          setCanClaimAdmin(false)
+        }
+        setAuthReady(true)
+      })()
     })
   }, [])
 
   useEffect(() => {
-    let seeding = false
     let migrating = false
     const productsQuery = query(collection(db, 'products'))
 
     const stopProducts = onSnapshot(
       productsQuery,
       (snapshot) => {
-        if (snapshot.empty && !seeding) {
-          seeding = true
-          void seedStarterProducts().catch((error: unknown) => {
-            seeding = false
-            setShopError(
-              error instanceof Error
-                ? error.message
-                : 'Could not create starter products in Firestore.',
-            )
-          })
+        if (snapshot.empty) {
+          setProducts([])
+          setReady(true)
           return
         }
 
@@ -275,7 +317,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
         setShopError('')
 
         const stale = snapshot.docs.filter((item) => productNeedsMigration(item.data()))
-        if (stale.length > 0 && !migrating) {
+        if (isAdminRef.current && stale.length > 0 && !migrating) {
           migrating = true
           const batch = writeBatch(db)
           for (const item of stale) {
@@ -311,18 +353,17 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       stopProducts()
       stopSettings()
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!isStaff) {
       setOrders([])
       setMovements([])
+      setStaff([])
       return
     }
 
     const ordersQuery = query(collection(db, 'orders'), orderBy('createdAt', 'desc'))
-    const historyQuery = query(collection(db, 'stockHistory'), orderBy('createdAt', 'desc'))
-
     const stopOrders = onSnapshot(
       ordersQuery,
       (snapshot) => {
@@ -331,6 +372,15 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       (error) => setShopError(error.message),
     )
 
+    if (!isAdmin) {
+      setMovements([])
+      setStaff([])
+      return () => {
+        stopOrders()
+      }
+    }
+
+    const historyQuery = query(collection(db, 'stockHistory'), orderBy('createdAt', 'desc'))
     const stopHistory = onSnapshot(
       historyQuery,
       (snapshot) => {
@@ -341,11 +391,42 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       },
     )
 
+    const stopStaff = onSnapshot(
+      collection(db, 'staff'),
+      (snapshot) => {
+        setStaff(
+          snapshot.docs.map((item) => ({
+            id: item.id,
+            email: String(item.data().email ?? ''),
+            role: item.data().role === 'worker' ? 'worker' : 'admin',
+          })),
+        )
+      },
+      () => {
+        setStaff([])
+      },
+    )
+
     return () => {
       stopOrders()
       stopHistory()
+      stopStaff()
     }
-  }, [isAdmin])
+  }, [isAdmin, isStaff])
+
+  useEffect(() => {
+    if (!isAdmin || !ready || products.length > 0 || seedingRef.current) return
+    seedingRef.current = true
+    void seedStarterProducts()
+      .catch((error: unknown) => {
+        seedingRef.current = false
+        setShopError(
+          error instanceof Error
+            ? error.message
+            : 'Could not create starter products in Firestore.',
+        )
+      })
+  }, [isAdmin, products.length, ready])
 
   function saveCart(next: CartItem[]) {
     setCart(next)
@@ -369,7 +450,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       orders,
       movements,
       settings,
+      staff,
+      role,
+      staffUid,
+      staffEmail,
+      canClaimAdmin,
       isAdmin,
+      isWorker,
+      isStaff,
       authReady,
       ready,
       shopError,
@@ -535,6 +623,43 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       },
       async logoutAdmin() {
         await signOut(auth)
+      },
+      async claimAdminRole() {
+        const user = auth.currentUser
+        if (!user) return 'Please sign in first.'
+        try {
+          const bootstrapSnap = await getDoc(doc(db, 'settings', 'staffBootstrap'))
+          if (bootstrapSnap.exists()) {
+            return 'An admin is already set. Ask the owner to add your worker role.'
+          }
+          await setDoc(doc(db, 'staff', user.uid), {
+            email: user.email ?? '',
+            role: 'admin',
+          })
+          await setDoc(doc(db, 'settings', 'staffBootstrap'), {
+            claimed: true,
+            adminUid: user.uid,
+            claimedAt: new Date().toISOString(),
+          })
+          setRole('admin')
+          setCanClaimAdmin(false)
+          return null
+        } catch (error) {
+          return error instanceof Error ? error.message : 'Could not set the admin role.'
+        }
+      },
+      async saveStaffMember(uid, email, nextRole) {
+        const cleanUid = uid.trim()
+        if (!cleanUid) return 'Enter the worker User UID from Firebase Authentication.'
+        try {
+          await setDoc(doc(db, 'staff', cleanUid), {
+            email: email.trim(),
+            role: nextRole,
+          })
+          return null
+        } catch (error) {
+          return error instanceof Error ? error.message : 'Could not save this staff role.'
+        }
       },
       async recordShopSale(productId, variantId, quantity) {
         if (quantity < 1) return 'Quantity must be at least 1.'
@@ -840,7 +965,14 @@ export function ShopProvider({ children }: { children: ReactNode }) {
     orders,
     movements,
     settings,
+    staff,
+    role,
+    staffUid,
+    staffEmail,
+    canClaimAdmin,
     isAdmin,
+    isWorker,
+    isStaff,
     authReady,
     ready,
     shopError,

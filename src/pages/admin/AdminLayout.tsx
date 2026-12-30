@@ -3,9 +3,10 @@ import { useLanguage } from '../../i18n/LanguageContext'
 import { useShop } from '../../store/ShopContext'
 
 export function AdminLayout() {
-  const { isAdmin, authReady, logoutAdmin } = useShop()
+  const { isAdmin, isWorker, authReady, logoutAdmin } = useShop()
   const { t } = useLanguage()
   if (!authReady) return <p className="page">{t('checkingLogin')}</p>
+  if (isWorker) return <Navigate to="/worker" replace />
   if (!isAdmin) return <Navigate to="/admin/login" replace />
 
   return (
@@ -19,6 +20,7 @@ export function AdminLayout() {
         <NavLink to="/admin/inventory">{t('inventory')}</NavLink>
         <NavLink to="/admin/orders">{t('orders')}</NavLink>
         <NavLink to="/admin/shop-sale">{t('shopSale')}</NavLink>
+        <NavLink to="/admin/staff">{t('staff')}</NavLink>
         <NavLink to="/admin/settings">{t('settings')}</NavLink>
         <NavLink to="/">{t('backToShopAdmin')}</NavLink>
         <button type="button" className="text-button" onClick={() => void logoutAdmin()}>
